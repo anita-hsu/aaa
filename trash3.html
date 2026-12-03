@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI 影像辨識智慧垃圾分類系統 - 大學畢業專題展示模擬器</title>
+  <title>全視覺影像辨識智慧垃圾桶後台管理系統</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -566,7 +566,7 @@
     // 站點：每個站點都有「自己的一組垃圾桶」，cap = 該站每桶容量 (kg)
     // daily / weekend / err / mix / peaks 只用來產生後台的模擬歷史資料
     const LOCATIONS = [
-      { id: 'cafe',  name: '學生餐廳', icon: 'fa-utensils', cap: 8, daily: 60, weekend: 0.5, err: 0.12,
+      { id: 'cafe',  name: '辦公室', icon: 'fa-utensils', cap: 8, daily: 60, weekend: 0.5, err: 0.12,
         mix: { recyclable: 0.50, nonrecyclable: 0.50 },
         peaks: [[7,0.3],[8,0.5],[11,1.6],[12,2.4],[13,1.2],[17,1.2],[18,1.8],[19,0.8]] },
       { id: 'teach', name: '教學大樓', icon: 'fa-school', cap: 6, daily: 40, weekend: 0.2, err: 0.06,
