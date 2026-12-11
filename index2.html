@@ -2707,6 +2707,297 @@ openCheckoutModal = function () {
     updateCartUI(); renderStore();
 })();
 </script>
+<!-- ====== 貼在原檔最後一個 </script> 之後、</body> 之前 ====== -->
+<script>
+/* ===== Azure Journal 擴充：今日搭配 / 本店熱銷 / 加購 / 顧客評價 / 客服回饋 ===== */
+(function () {
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const stars = n => '★'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n));
+const avg = (arr, f) => arr.length ? arr.reduce((s, x) => s + f(x), 0) / arr.length : 0;
+const SERVICE = { phone: '0800-000-000', hours: '週一至週五 10:00–18:00', mail: 'service@example.com' }; // ← 請改成你的客服資訊
+const REVIEW_KEY = 'azure_reviews_v1', FB_KEY = 'azure_feedback_v1';
+
+/* ---------- 0. 前台不得出現 A/B/C 字樣：自動改寫為商品或活動名稱 ---------- */
+const RULES = [
+  [/\s*with ABC Inventory Control/g, ''],
+  [/B\s*\/\s*C\s*類/g, '限定'],
+  [/C\s*類(精選飾品|贈品)/g, '$1'],
+  [/C\s*類商品/g, '指定商品'],
+  [/[ABC]\s*類/g, '']
+];
+function scrub(node) {
+  if (node.nodeType === 3) {
+    if (node.parentElement && node.parentElement.closest('#view-admin')) return;
+    let t = node.nodeValue; const o = t;
+    RULES.forEach(([r, s]) => t = t.replace(r, s));
+    if (t !== o) node.nodeValue = t;
+  } else if (node.nodeType === 1 && !node.closest('#view-admin')) {
+    const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), list = [];
+    while (w.nextNode()) list.push(w.currentNode);
+    list.forEach(scrub);
+  }
+}
+new MutationObserver(ms => ms.forEach(m => {
+  m.addedNodes.forEach(scrub);
+  if (m.type === 'characterData') scrub(m.target);
+})).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+const pc = $('promotion-center');
+if (pc) pc.innerHTML = `
+  <h3 class="font-serif font-bold text-navy-deep text-base mb-3"><i class="fa-solid fa-tags text-dusty-blue mr-1"></i> 限定優惠活動</h3>
+  <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-ice-50 p-3 rounded-2xl"><b class="text-navy-deep">指定商品限時折扣</b><br>標示限時折數的商品，結帳自動套用優惠價。</div>
+    <div class="bg-ice-50 p-3 rounded-2xl"><b class="text-navy-deep">指定商品滿額折</b><br>指定商品小計滿 $${PROMO.cDiscount.threshold}，再享 ${PROMO.cDiscount.pct * 10} 折。</div>
+    <div class="bg-ice-50 p-3 rounded-2xl"><b class="text-navy-deep">買一送一</b><br>活動商品結帳時依庫存加贈。</div>
+    <div class="bg-ice-50 p-3 rounded-2xl"><b class="text-navy-deep">滿額贈</b><br>優惠後小計滿 $${PROMO.gift.threshold}，可挑選一件贈品。</div>
+  </div>`;
+
+/* ---------- 1. 今日搭配 ---------- */
+const SCENES = {
+  '日常': { k: /極簡|幾何|百搭|日常|簡約|大理石|綢緞|細戒|低調/, bad: /皇后|宮廷|璀璨/, max: 1000 },
+  '約會': { k: /浪漫|水滴|花瓣|蝴蝶結|流蘇|星芒|月光|珍珠|童話|月相|海藍寶/, bad: /大理石/, max: 1900 },
+  '面試': { k: /極簡|低調|幾何|S925|純銀|細緻|百搭/, bad: /流蘇|蝴蝶結|童話|晶簇/, max: 1400 },
+  '工作': { k: /簡約|百搭|低調|S925|疊戴|極簡|細戒/, bad: /流蘇|璀璨|宮廷/, max: 1400 },
+  '派對': { k: /璀璨|鑽|星芒|晶簇|宮廷|流蘇|藍寶|閃/, bad: /大理石|極簡/, max: 3000 },
+  '旅行': { k: /百搭|日常|髮夾|手鍊|疊戴|綢緞/, bad: /宮廷|璀璨/, max: 1000 }
+};
+const GROUPS = [['耳環'], ['項鍊'], ['手鍊', '手環'], ['髮飾'], ['戒指']];
+let pickedScenes = [], outfit = [];
+
+$('preference-title').closest('section').insertAdjacentHTML('beforebegin', `
+<section class="bg-gradient-to-r from-ice-100 to-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6 mb-6">
+  <h3 class="font-serif font-bold text-navy-deep text-base flex items-center gap-2"><i class="fa-solid fa-robot text-dusty-blue"></i> AI 今日搭配</h3>
+  <p class="text-[11px] text-slate/60 mt-1 mb-3">勾選今天的場合（可複選），為你配出一組耳環、項鍊、髮飾等整套飾品。</p>
+  <div id="scene-list" class="flex flex-wrap gap-2 mb-3"></div>
+  <button onclick="azOutfit()" class="bg-navy-deep hover:bg-dusty-blue text-white text-xs font-medium px-5 py-2 rounded-full transition"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i> 為我搭配</button>
+  <div id="outfit-result" class="mt-4"></div>
+</section>`);
+
+function renderScenes() {
+  $('scene-list').innerHTML = Object.keys(SCENES).map(s => {
+    const on = pickedScenes.includes(s);
+    return `<button type="button" onclick="azScene('${s}')" aria-pressed="${on}" class="px-4 py-1.5 rounded-full text-xs font-medium border transition ${on ? 'bg-navy-deep text-white border-navy-deep' : 'bg-white text-slate border-ice-200 hover:border-dusty-blue'}">${on ? '✓ ' : ''}${s}</button>`;
+  }).join('');
+}
+window.azScene = s => { pickedScenes = pickedScenes.includes(s) ? pickedScenes.filter(x => x !== s) : [...pickedScenes, s]; renderScenes(); };
+
+window.azOutfit = function () {
+  const box = $('outfit-result');
+  if (!pickedScenes.length) { box.innerHTML = '<p class="text-xs text-slate/60">請先勾選至少一個場合。</p>'; return; }
+  const scored = state.products.filter(p => p.isOnline && p.stock > 0).map(p => {
+    const txt = [p.title, p.material, p.badge, ...getProductTags(p)].join(' ');
+    let score = (p.rating || 4.5) - 4.5; const hit = [], kws = [];
+    pickedScenes.forEach(s => {
+      const c = SCENES[s], n = (txt.match(new RegExp(c.k.source, 'g')) || []).length;
+      score += Math.min(n, 3) * 2;
+      if (c.bad.test(txt)) score -= 4;
+      if (p.price > c.max) score -= 3;
+      if (n) { hit.push(s); kws.push(txt.match(c.k)[0]); }
+    });
+    return { p, score, hit, kw: [...new Set(kws)] };
+  });
+  outfit = GROUPS.map(g => scored.filter(x => g.includes(x.p.category)).sort((a, b) => b.score - a.score)[0])
+    .filter(x => x && x.score > 0).sort((a, b) => b.score - a.score).slice(0, 4);
+  if (!outfit.length) { box.innerHTML = '<p class="text-xs text-slate/60">目前沒有適合的現貨搭配，換個場合試試。</p>'; return; }
+  const total = outfit.reduce((s, x) => s + getSalePrice(x.p), 0);
+  box.innerHTML = `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">` + outfit.map(x => `
+    <div class="bg-white border border-ice-200 rounded-2xl p-2.5 text-xs">
+      <img src="${x.p.image}" onclick="openProductModal('${x.p.id}')" onerror="this.src='https://placehold.co/300x300/E2ECF4/102A45?text=Azure'" class="w-full h-32 object-cover rounded-xl cursor-pointer mb-2">
+      <div class="font-bold text-slate line-clamp-1">${escapeHTML(x.p.title)}</div>
+      <div class="text-[10px] text-dusty-blue mt-0.5">${escapeHTML(x.hit.join('、'))}｜${escapeHTML(x.kw.join('、'))}</div>
+      <div class="font-serif font-bold text-navy-deep mt-1">$${getSalePrice(x.p)}</div>
+    </div>`).join('') + `</div>
+    <div class="flex items-center justify-between mt-3 text-xs"><span class="text-slate">整套 $${total}</span>
+    <button onclick="azAddOutfit()" class="bg-navy-deep hover:bg-dusty-blue text-white px-4 py-2 rounded-full transition">整套加入選購清單</button></div>`;
+};
+window.azAddOutfit = () => outfit.forEach(x => addToCart(x.p.id));
+
+/* ---------- 2. 本店熱銷 ---------- */
+$('top-sales-content').closest('section').insertAdjacentHTML('beforebegin', `
+<section class="bg-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6 mb-8">
+  <h2 class="font-serif font-bold text-navy-deep text-lg mb-3"><i class="fa-solid fa-fire text-amber-500 mr-1"></i> 本店熱銷商品</h2>
+  <div id="hot-strip" class="flex gap-3 overflow-x-auto pb-2"></div>
+</section>`);
+function renderHot() {
+  $('hot-strip').innerHTML = state.products.filter(p => p.isOnline).sort((a, b) => b.sales - a.sales).slice(0, 8).map((p, i) => `
+    <div class="shrink-0 w-36 cursor-pointer" onclick="openProductModal('${p.id}')">
+      <div class="relative"><img src="${p.image}" onerror="this.src='https://placehold.co/300x300/E2ECF4/102A45?text=Azure'" class="w-36 h-36 object-cover rounded-2xl">
+      <span class="absolute top-1.5 left-1.5 bg-navy-deep text-white text-[10px] font-bold px-2 py-0.5 rounded-full">熱銷 NO.${i + 1}</span></div>
+      <div class="text-xs font-bold text-slate mt-1.5 line-clamp-1">${escapeHTML(p.title)}</div>
+      <div class="text-xs text-navy-deep font-serif font-bold">$${getSalePrice(p)} <span class="text-[10px] text-slate/50 font-sans font-normal">已售 ${p.sales}</span></div>
+    </div>`).join('');
+}
+
+/* ---------- 3. 購物車 / 結帳加購 ---------- */
+$('cart-items-container').insertAdjacentHTML('afterend', '<div id="cart-upsell" class="hidden border-t border-ice-100 pt-3 max-h-44 overflow-y-auto"></div>');
+$('checkout-gift-select').closest('div.bg-white').insertAdjacentHTML('beforebegin', '<div id="co-upsell" class="hidden bg-ice-50 p-4 rounded-2xl border border-ice-200"></div>');
+
+function upsellItems() {
+  const inCart = new Set(state.cart.map(i => i.id));
+  return state.products.filter(p => p.isOnline && p.stock > 0 && !inCart.has(p.id) && abcOf(p.id) === 'C')
+    .sort((a, b) => a.sales - b.sales).slice(0, 6)
+    .sort((a, b) => getSalePrice(a) - getSalePrice(b)).slice(0, 3);
+}
+function upsellHTML() {
+  const items = upsellItems(); if (!items.length) return '';
+  return `<div class="font-bold text-navy-deep text-xs mb-2"><i class="fa-solid fa-circle-plus text-dusty-blue mr-1"></i> 加購小物，順手帶走</div><div class="space-y-2">` +
+    items.map(p => `<div class="flex items-center gap-2 bg-white border border-ice-200 p-2 rounded-xl text-xs">
+      <img src="${p.image}" onerror="this.src='https://placehold.co/100x100/E2ECF4/102A45?text=Azure'" class="w-10 h-10 object-cover rounded-lg shrink-0">
+      <div class="flex-1 min-w-0"><div class="truncate font-bold text-slate">${escapeHTML(p.title)}</div><div class="text-navy-deep font-bold">$${getSalePrice(p)}</div></div>
+      <button type="button" onclick="addToCart('${p.id}')" class="bg-ice-100 hover:bg-navy-deep hover:text-white text-navy-deep px-3 py-1 rounded-full transition shrink-0">+ 加購</button></div>`).join('') + '</div>';
+}
+function refreshUpsell() {
+  const html = state.cart.length ? upsellHTML() : '';
+  [['cart-upsell'], ['co-upsell']].forEach(([id]) => { $(id).innerHTML = html; $(id).classList.toggle('hidden', !html); });
+  if (!$('checkout-modal').classList.contains('hidden') && state.cart.length) {
+    $('checkout-items-summary').innerHTML = state.cart.map(i => `<div class="flex justify-between text-[11px]"><span class="truncate max-w-[200px] sm:max-w-[240px]">${escapeHTML(i.title)} (x${i.qty})</span><span class="font-medium">$${i.price * i.qty}</span></div>`).join('');
+    updateCheckoutTotals();
+  }
+}
+const _ucu = updateCartUI; updateCartUI = function () { _ucu(); refreshUpsell(); };
+const _ocm = openCheckoutModal; openCheckoutModal = function () { _ocm(); refreshUpsell(); };
+
+/* ---------- 4. 顧客評價 ---------- */
+(function seed() {
+  if (localStorage.getItem(REVIEW_KEY)) return;
+  const texts = ['顏色很乾淨的冰藍色，戴起來很輕，朋友都問在哪買的。', '包裝很精緻，絨布袋很可愛，送禮很加分。', '材質摸起來細緻，戴一整天耳朵也不會痛。', '客服回覆很快，出貨也迅速，會再回購。', '實品比照片更好看，搭襯衫或洋裝都很合。', '尺寸剛好，日常通勤很百搭。'];
+  const names = ['L**a', 'M**y', 'J**n', 'K**e', 'A**i', 'S**u'], rs = [];
+  [...BASE_PRODUCTS].sort((a, b) => b.sales - a.sales).slice(0, 12).forEach((p, i) => [0, 1].forEach(j => {
+    const k = i * 2 + j;
+    rs.push({ id: 'RV-S' + k, productId: p.id, user: names[k % 6], stars: k % 7 === 0 ? 4 : 5, comfort: k % 5 === 0 ? 4 : 5, service: k % 9 === 0 ? 4 : 5, text: texts[k % 6], ts: Date.now() - k * 2.6e5 * 1000 / 1000 * 1, demo: true });
+  }));
+  save(REVIEW_KEY, rs);
+})();
+const reviewsOf = id => load(REVIEW_KEY, []).filter(r => r.productId === id);
+const pname = id => (state.products.find(p => p.id === id) || {}).title || '商品';
+
+$('modal-add-btn').insertAdjacentHTML('beforebegin', '<div id="modal-reviews" class="mb-4 text-xs"></div>');
+function renderModalReviews(id) {
+  const rs = reviewsOf(id).sort((a, b) => b.ts - a.ts), box = $('modal-reviews');
+  const dims = [['整體評價', 'stars'], ['材質舒適度', 'comfort'], ['賣家服務態度', 'service']];
+  const head = rs.length ? dims.map(([l, k]) => `<div class="flex justify-between"><span>${l}</span><span class="text-dusty-blue">${stars(avg(rs, r => r[k]))} <b class="text-slate">${avg(rs, r => r[k]).toFixed(1)}</b></span></div>`).join('') : '<div class="text-slate/60">尚無評價，成為第一位評價的顧客吧！</div>';
+  const sel = n => `<select id="${n}" class="border border-ice-200 rounded-lg px-1 py-1 bg-white">${[5, 4, 3, 2, 1].map(v => `<option value="${v}">${v} ★</option>`).join('')}</select>`;
+  box.innerHTML = `<div class="font-bold text-navy-deep mb-2">顧客評價（${rs.length} 則）</div>
+    <div class="bg-ice-50 border border-ice-200 rounded-2xl p-3 space-y-1.5 mb-2">${head}</div>
+    <div class="space-y-2 max-h-32 overflow-y-auto mb-2">${rs.slice(0, 5).map(r => `<div class="border-b border-ice-100 pb-1.5"><span class="text-dusty-blue">${stars(r.stars)}</span> <span class="text-slate/60">${escapeHTML(r.user)}${r.verified ? '｜已購買' : ''}${r.demo ? '｜示範評價' : ''}</span><div class="text-slate/80">${escapeHTML(r.text)}</div></div>`).join('')}</div>
+    <details class="bg-white border border-ice-200 rounded-2xl p-3"><summary class="cursor-pointer font-bold text-navy-deep">我要評價</summary>
+      <div class="grid grid-cols-3 gap-2 mt-2 text-[11px]"><label>整體${sel('rv-stars')}</label><label>材質舒適度${sel('rv-comfort')}</label><label>服務態度${sel('rv-service')}</label></div>
+      <textarea id="rv-text" rows="2" maxlength="200" placeholder="分享你的配戴心得..." class="w-full border border-ice-200 rounded-xl p-2 mt-2 text-xs focus:outline-none focus:border-dusty-blue"></textarea>
+      <button type="button" onclick="azSubmitReview('${id}')" class="mt-2 bg-navy-deep hover:bg-dusty-blue text-white px-4 py-1.5 rounded-full transition">送出評價</button></details>`;
+}
+window.azSubmitReview = function (pid) {
+  if (!state.currentUser) { closeProductModal(); openCustomerAuthModal(); showToast('請先登入會員再留下評價', 'error'); return; }
+  const text = $('rv-text').value.trim();
+  if (!text) { showToast('請輸入評價內容', 'error'); return; }
+  const email = state.currentUser.email, title = pname(pid);
+  const verified = state.orders.some(o => o.userEmail === email && ((o.items || []).some(i => i.id === pid) || String(o.itemsSummary).includes(title)));
+  const user = email.split('@')[0].slice(0, 1) + '**';
+  const all = load(REVIEW_KEY, []);
+  all.push({ id: 'RV-' + Date.now(), productId: pid, user, stars: +$('rv-stars').value, comfort: +$('rv-comfort').value, service: +$('rv-service').value, text, ts: Date.now(), verified });
+  save(REVIEW_KEY, all);
+  renderModalReviews(pid); renderSiteReviews(); showToast('感謝你的評價！');
+};
+const _opm = openProductModal; openProductModal = function (id) { _opm(id); renderModalReviews(id); };
+
+$('view-store').insertAdjacentHTML('beforeend', `
+<section class="mt-10 bg-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6">
+  <div class="flex items-end justify-between mb-4"><h2 class="font-serif font-bold text-navy-deep text-lg"><i class="fa-solid fa-star text-amber-400 mr-1"></i> 顧客評價</h2><span id="site-review-summary" class="text-xs text-slate/60"></span></div>
+  <div id="site-reviews" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+</section>`);
+function renderSiteReviews() {
+  const all = load(REVIEW_KEY, []).sort((a, b) => b.ts - a.ts);
+  $('site-review-summary').textContent = all.length ? `平均 ${avg(all, r => r.stars).toFixed(1)} ★（${all.length} 則）｜點選評價查看商品` : '';
+  $('site-reviews').innerHTML = all.slice(0, 6).map(r => `
+    <button type="button" onclick="openProductModal('${r.productId}')" class="text-left bg-ice-50/70 hover:bg-ice-100 border border-ice-200 rounded-2xl p-3.5 text-xs transition">
+      <div class="text-dusty-blue text-sm">${stars(r.stars)}</div>
+      <div class="text-slate/80 my-1.5 line-clamp-2">${escapeHTML(r.text)}</div>
+      <div class="font-bold text-navy-deep truncate">${escapeHTML(pname(r.productId))}</div>
+      <div class="text-[10px] text-slate/50 mt-0.5">${escapeHTML(r.user)}${r.demo ? '｜示範評價' : ''}</div></button>`).join('') || '<div class="text-xs text-slate/50">尚無評價</div>';
+}
+
+/* ---------- 5. 顧客回饋 / 客服 ---------- */
+document.body.insertAdjacentHTML('beforeend', `
+<button onclick="azOpenFb()" class="fixed bottom-5 right-4 z-40 bg-navy-deep hover:bg-dusty-blue text-white text-xs font-medium px-4 py-3 rounded-full shadow-xl transition flex items-center gap-2"><i class="fa-solid fa-headset"></i> 客服 / 意見回饋</button>
+<div id="fb-modal" class="fixed inset-0 bg-navy-deep/40 z-50 hidden flex items-center justify-center p-4 backdrop-blur-sm">
+  <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border border-ice-200 relative max-h-[90vh] overflow-y-auto">
+    <button onclick="azCloseFb()" aria-label="關閉" class="absolute top-5 right-5 text-slate/50 hover:text-slate w-7 h-7 rounded-full bg-ice-50 flex items-center justify-center">✕</button>
+    <h3 class="text-lg font-serif font-bold text-navy-deep mb-1">顧客回饋 / 客服專線</h3>
+    <p class="text-[11px] text-slate/70 mb-4">客服專線：${SERVICE.phone}（${SERVICE.hours}）<br>或留下問題，專人會以電子郵件回覆你。</p>
+    <form onsubmit="azSubmitFb(event)" class="space-y-3 text-xs">
+      <input id="fb-name" required placeholder="姓名 *" class="w-full border border-ice-200 rounded-xl p-2.5 bg-ice-50/50 focus:outline-none focus:border-dusty-blue">
+      <input id="fb-email" type="email" required placeholder="回覆信箱 *" class="w-full border border-ice-200 rounded-xl p-2.5 bg-ice-50/50 focus:outline-none focus:border-dusty-blue">
+      <div class="grid grid-cols-2 gap-2">
+        <select id="fb-type" class="border border-ice-200 rounded-xl p-2.5 bg-white"><option>商品諮詢</option><option>訂單問題</option><option>退換貨</option><option>建議回饋</option><option>其他</option></select>
+        <input id="fb-order" placeholder="訂單編號（選填）" class="border border-ice-200 rounded-xl p-2.5 bg-ice-50/50 focus:outline-none focus:border-dusty-blue">
+      </div>
+      <textarea id="fb-msg" required rows="4" maxlength="500" placeholder="請描述你的疑問或建議（請勿填寫信用卡等付款資料）*" class="w-full border border-ice-200 rounded-xl p-2.5 bg-ice-50/50 focus:outline-none focus:border-dusty-blue"></textarea>
+      <button class="w-full bg-navy-deep hover:bg-dusty-blue text-white font-medium py-3 rounded-full transition">送出</button>
+    </form>
+    <div id="fb-mine" class="mt-4 space-y-2 text-xs"></div>
+  </div>
+</div>`);
+function renderMyFb() {
+  const email = state.currentUser && state.currentUser.email;
+  const mine = email ? load(FB_KEY, []).filter(f => f.email === email) : [];
+  $('fb-mine').innerHTML = mine.length ? '<div class="font-bold text-navy-deep">我的回饋紀錄</div>' + mine.map(f => `<div class="bg-ice-50 border border-ice-200 rounded-xl p-2.5"><div class="flex justify-between"><span>${escapeHTML(f.type)}｜${escapeHTML(f.id)}</span><b class="${f.status === '已回覆' ? 'text-emerald-700' : 'text-amber-700'}">${f.status}</b></div><div class="text-slate/70 mt-1">${escapeHTML(f.message)}</div>${f.reply ? `<div class="mt-1 text-navy-deep">客服回覆：${escapeHTML(f.reply)}</div>` : ''}</div>`).join('') : '';
+}
+window.azOpenFb = function () {
+  if (state.currentUser) $('fb-email').value = state.currentUser.email;
+  renderMyFb(); $('fb-modal').classList.remove('hidden');
+};
+window.azCloseFb = () => $('fb-modal').classList.add('hidden');
+window.azSubmitFb = function (e) {
+  e.preventDefault();
+  const all = load(FB_KEY, []);
+  all.unshift({ id: 'FB-' + Date.now().toString().slice(-6), name: $('fb-name').value.trim(), email: $('fb-email').value.trim(), type: $('fb-type').value, order: $('fb-order').value.trim(), message: $('fb-msg').value.trim(), status: '待回覆', reply: '', date: new Date().toLocaleString() });
+  save(FB_KEY, all);
+  e.target.reset(); if (state.currentUser) $('fb-email').value = state.currentUser.email;
+  renderMyFb(); showToast('已收到你的訊息，專人會盡快以信件回覆。');
+};
+
+/* 後台：顧客回饋分頁 */
+const TAB_ON = 'px-5 sm:px-6 py-3.5 text-xs font-bold border-b-2 border-navy-deep text-navy-deep transition shrink-0';
+const TAB_OFF = 'px-5 sm:px-6 py-3.5 text-xs font-bold text-slate/60 hover:text-navy-deep border-b-2 border-transparent transition shrink-0';
+$('tab-btn-orders').insertAdjacentHTML('afterend', `<button onclick="switchAdminTab('feedback')" id="tab-btn-feedback" class="${TAB_OFF}"><i class="fa-solid fa-envelope-open-text mr-1.5"></i> 顧客回饋與回信</button>`);
+$('admin-sec-orders').insertAdjacentHTML('afterend', '<div id="admin-sec-feedback" class="hidden p-4 sm:p-6 space-y-3"></div>');
+const _sat = switchAdminTab;
+switchAdminTab = function (tab) {
+  const sec = $('admin-sec-feedback'), btn = $('tab-btn-feedback');
+  if (tab === 'feedback') {
+    ['admin-sec-inventory', 'admin-sec-orders'].forEach(i => $(i).classList.add('hidden'));
+    ['tab-btn-inventory', 'tab-btn-orders'].forEach(i => $(i).className = TAB_OFF);
+    sec.classList.remove('hidden'); btn.className = TAB_ON; renderAdminFb();
+  } else { sec.classList.add('hidden'); btn.className = TAB_OFF; _sat(tab); }
+};
+function renderAdminFb() {
+  const all = load(FB_KEY, []);
+  $('admin-sec-feedback').innerHTML = all.length ? all.map(f => `
+    <div class="border border-ice-200 rounded-2xl p-4 text-xs bg-ice-50/40">
+      <div class="flex flex-wrap justify-between gap-2"><b class="text-navy-deep">${escapeHTML(f.id)}｜${escapeHTML(f.type)}${f.order ? '｜訂單 ' + escapeHTML(f.order) : ''}</b><span class="${f.status === '已回覆' ? 'text-emerald-700' : 'text-amber-700'} font-bold">${f.status}</span></div>
+      <div class="text-slate/60 mt-0.5">${escapeHTML(f.name)} &lt;${escapeHTML(f.email)}&gt;｜${escapeHTML(f.date)}</div>
+      <div class="my-2 text-slate">${escapeHTML(f.message)}</div>
+      <textarea id="fbr-${f.id}" rows="2" placeholder="輸入要寄給顧客的回覆..." class="w-full border border-ice-200 rounded-xl p-2 bg-white focus:outline-none focus:border-dusty-blue">${escapeHTML(f.reply || '')}</textarea>
+      <button onclick="azReplyFb('${f.id}')" class="mt-2 bg-navy-deep hover:bg-dusty-blue text-white px-4 py-1.5 rounded-full transition"><i class="fa-solid fa-paper-plane mr-1"></i> 開啟信件寄出回覆</button>
+    </div>`).join('') : '<div class="text-center py-12 text-slate/50 text-xs">目前沒有顧客回饋</div>';
+}
+window.azReplyFb = function (id) {
+  const all = load(FB_KEY, []), f = all.find(x => x.id === id), reply = $('fbr-' + id).value.trim();
+  if (!f) return;
+  if (!reply) { showToast('請先輸入回覆內容', 'error'); return; }
+  f.reply = reply; f.status = '已回覆'; f.repliedAt = new Date().toLocaleString(); save(FB_KEY, all);
+  const subject = `【Azure Journal】回覆您的詢問 ${f.id}`;
+  const body = `${f.name} 您好，\n\n${reply}\n\n— Azure Journal 客服團隊\n\n----\n您的原始訊息：\n${f.message}`;
+  renderAdminFb();
+  window.location.href = `mailto:${f.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+};
+
+/* ---------- 啟動 ---------- */
+const _rs = renderStore; renderStore = function () { _rs(); renderHot(); renderSiteReviews(); };
+renderScenes(); renderHot(); renderSiteReviews(); refreshUpsell(); scrub(document.body);
+})();
+</script>
 
 </body>
 
