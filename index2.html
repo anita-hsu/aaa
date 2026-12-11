@@ -200,7 +200,7 @@
                 <button onclick="filterCategory('耳環')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="耳環">耳環 / 耳夾</button>
                 <button onclick="filterCategory('項鍊')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="項鍊">項鍊 / 鎖骨鍊</button>
                 <button onclick="filterCategory('髮飾')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="髮飾">髮飾 / 配件</button>
-                <button onclick="filterCategory('戒指')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="戒指">戒指 / 情侶戒</button>
+                <button onclick="filterCategory('戒指')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="戒指">戒指 / 細戒</button>
                 <button onclick="filterCategory('手鍊')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="手鍊">手鍊 / 手環</button>
                 <button onclick="filterCategory('promotions')" class="cat-btn shrink-0 hover:text-navy-deep transition font-medium border-b-2 border-transparent pb-0.5 text-slate/70" data-cat="promotions"><i class="fa-solid fa-tags mr-1"></i>優惠專區</button>
 
@@ -219,8 +219,8 @@
         <!-- VIEW 1: 顧客前台視圖 -->
         <main id="view-store" class="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-fade-in w-full">
             <!-- Hero Banner 展示區 (RWD 排版優化) -->
-            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8 sm:mb-10">
-                <div class="lg:col-span-2 bg-gradient-to-r from-ice-100 via-ice-200/50 to-white rounded-3xl p-6 sm:p-10 border border-ice-200 shadow-sm flex flex-col justify-center relative overflow-hidden min-h-[220px] sm:min-h-[240px]">
+
+                <div id="hero-banner" class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8 sm:mb-10">                <div class="lg:col-span-2 bg-gradient-to-r from-ice-100 via-ice-200/50 to-white rounded-3xl p-6 sm:p-10 border border-ice-200 shadow-sm flex flex-col justify-center relative overflow-hidden min-h-[220px] sm:min-h-[240px]">
                     <div class="relative z-10 max-w-lg">
                         <span class="font-en text-[10px] sm:text-xs tracking-[0.2em] font-bold text-navy-deep uppercase bg-white/90 px-3 py-1 rounded-full border border-ice-300 shadow-sm inline-block">
                             Ocean & Blue Aesthetic
@@ -1091,7 +1091,7 @@
   },
   {
     id: "RING-03",
-    title: "冰藍方鑽疊戴細戒組",
+    title: "冰藍方鑽疊戴細戒",
     category: "戒指",
     price: 890,
     originalPrice: 1200,
@@ -1408,9 +1408,10 @@
         function renderPreferenceTags() {
             const container = document.getElementById('preference-tag-list');
             const summary = document.getElementById('preference-summary');
-            const availableTags = [...new Set(
-                state.products.filter(product => product.isOnline).flatMap(getProductTags)
-            )];
+           const CATEGORY_TAGS = ['耳環', '項鍊', '髮飾', '手鍊', '手環', '戒指'];
+const availableTags = [...new Set(
+    state.products.filter(product => product.isOnline).flatMap(getProductTags)
+)].filter(tag => !CATEGORY_TAGS.includes(tag));
 
             container.replaceChildren();
             availableTags.forEach(tag => {
@@ -2698,14 +2699,36 @@
     const GROUPS = [['耳環'], ['項鍊'], ['手鍊', '手環'], ['髮飾'], ['戒指']];
     let pickedScenes = [], outfit = [];
 
-    $('preference-title').closest('section').insertAdjacentHTML('beforebegin', `
-    <section class="bg-gradient-to-r from-ice-100 to-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6 mb-6">
-      <h3 class="font-serif font-bold text-navy-deep text-base flex items-center gap-2"><i class="fa-solid fa-robot text-dusty-blue"></i> AI 今日搭配</h3>
-      <p class="text-[11px] text-slate/60 mt-1 mb-3">勾選今天的場合（可複選），為你配出一組耳環、項鍊、髮飾等整套飾品。</p>
-      <div id="scene-list" class="flex flex-wrap gap-2 mb-3"></div>
-      <button onclick="azOutfit()" class="bg-navy-deep hover:bg-dusty-blue text-white text-xs font-medium px-5 py-2 rounded-full transition"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i> 為我搭配</button>
-      <div id="outfit-result" class="mt-4"></div>
-    </section>`);
+    document.body.insertAdjacentHTML('beforeend', `
+<button id="ai-tab" onclick="azToggleAI()" aria-expanded="false" aria-controls="ai-drawer"
+  class="fixed right-0 top-1/2 -translate-y-1/2 z-40 bg-navy-deep hover:bg-dusty-blue text-white text-xs font-medium pl-3 pr-2.5 py-4 rounded-l-2xl shadow-xl transition flex flex-col items-center gap-2"
+  style="writing-mode:vertical-rl">
+  <i class="fa-solid fa-robot" style="writing-mode:horizontal-tb"></i><span class="tracking-widest">AI 今日搭配</span>
+</button>
+<aside id="ai-drawer" aria-label="AI 今日搭配"
+  class="fixed top-0 right-0 h-full w-full max-w-sm z-[45] bg-white border-l border-ice-200 shadow-2xl p-5 overflow-y-auto translate-x-full transition-transform duration-300">
+  <div class="flex items-center justify-between mb-1">
+    <h3 class="font-serif font-bold text-navy-deep text-base flex items-center gap-2"><i class="fa-solid fa-robot text-dusty-blue"></i> AI 今日搭配</h3>
+    <button onclick="azToggleAI(false)" aria-label="關閉" class="text-slate/50 hover:text-slate w-7 h-7 rounded-full bg-ice-50 flex items-center justify-center">✕</button>
+  </div>
+  <p class="text-[11px] text-slate/60 mb-3">勾選今天的場合（可複選），為你配出一組耳環、項鍊、髮飾等整套飾品。</p>
+  <div id="scene-list" class="flex flex-wrap gap-2 mb-3"></div>
+  <button onclick="azOutfit()" class="bg-navy-deep hover:bg-dusty-blue text-white text-xs font-medium px-5 py-2 rounded-full transition"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i> 為我搭配</button>
+  <div id="outfit-result" class="mt-4"></div>
+</aside>`);
+window.azToggleAI = function (open) {
+  const d = $('ai-drawer');
+  const show = typeof open === 'boolean' ? open : d.classList.contains('translate-x-full');
+  d.classList.toggle('translate-x-full', !show);
+  $('ai-tab').setAttribute('aria-expanded', String(show));
+};
+const _sv = switchView;
+switchView = function (v) {
+  _sv(v);
+  const inAdmin = !$('view-admin').classList.contains('hidden');
+  $('ai-tab').classList.toggle('hidden', inAdmin);
+  if (inAdmin) azToggleAI(false);
+};
 
     function renderScenes() {
       $('scene-list').innerHTML = Object.keys(SCENES).map(s => {
@@ -2734,7 +2757,7 @@
         .filter(x => x && x.score > 0).sort((a, b) => b.score - a.score).slice(0, 4);
       if (!outfit.length) { box.innerHTML = '<p class="text-xs text-slate/60">目前沒有適合的現貨搭配，換個場合試試。</p>'; return; }
       const total = outfit.reduce((s, x) => s + getSalePrice(x.p), 0);
-      box.innerHTML = `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">` + outfit.map(x => `
+      box.innerHTML = `<div class="grid grid-cols-2 gap-3">` + outfit.map(x => `
         <div class="bg-white border border-ice-200 rounded-2xl p-2.5 text-xs">
           <img src="${x.p.image}" onclick="openProductModal('${x.p.id}')" onerror="this.src='https://placehold.co/300x300/E2ECF4/102A45?text=Azure'" class="w-full h-32 object-cover rounded-xl cursor-pointer mb-2">
           <div class="font-bold text-slate line-clamp-1">${escapeHTML(x.p.title)}</div>
@@ -2748,7 +2771,7 @@
 
     /* ---------- 2. 本店熱銷 ---------- */
     $('category-title').parentElement.parentElement.insertAdjacentHTML('beforebegin', `
-    <section class="bg-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6 mb-8">
+    <section id="hot-section" class="bg-white rounded-3xl border border-ice-200 shadow-sm p-5 sm:p-6 mb-8">
       <h2 class="font-serif font-bold text-navy-deep text-lg mb-3"><i class="fa-solid fa-fire text-amber-500 mr-1"></i> 本店熱銷商品</h2>
       <div id="hot-strip" class="flex gap-3 overflow-x-auto pb-2"></div>
     </section>`);
@@ -2919,11 +2942,16 @@
       renderAdminFb();
       window.location.href = `mailto:${f.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     };
-
+        
     /* ---------- 啟動 ---------- */
-    const _rs = renderStore; renderStore = function () { _rs(); renderHot(); renderSiteReviews(); };
-    renderScenes(); renderHot(); renderSiteReviews(); refreshUpsell(); scrub(document.body);
-    })();
+function syncHomeSections() {
+  const onAll = state.currentCategory === 'all';
+  ['hero-banner', 'hot-section'].forEach(id => $(id).classList.toggle('hidden', !onAll));
+}
+const _rs = renderStore;
+renderStore = function () { _rs(); renderHot(); renderSiteReviews(); syncHomeSections(); };
+renderScenes(); renderHot(); renderSiteReviews(); syncHomeSections(); refreshUpsell(); scrub(document.body);
+})(); 
     </script>
 
 </body>
